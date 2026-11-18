@@ -41,22 +41,53 @@
 5. **重试不变号**：确定性派生 + 映射表只插入不更新（`INSERT OR IGNORE`），重试绝不改变标识。
 6. **先落盘后入库**：对象文件 `fsync` + 原子 rename 后才写数据库记录。
 
+## 训练 / 验证集划分（按患者分组，可增补版本）
+
+在“训练 / 验证集划分”页（`/splits`）选择一个或多个**完整已发布（ready）**批次、
+填写验证集目标实例数，即可生成一个不可变的划分版本。
+
+### 划分规则
+
+| 规则 | 说明 |
+| --- | --- |
+| 分组单位 | 以**原 PatientID** 为单位整组划分，同一患者的全部实例始终同组；训练集与验证集都至少含 1 名患者 |
+| 跨批去重 | 同一原 `SOPInstanceUID` 跨批次重复出现**只计一次**（且要求其原 PatientID 一致，否则拒绝） |
+| 容量上限 | 单次最多 **30 名患者、200 个不同实例**，超出直接拒绝 |
+| 最接近目标 | 用 0/1 子集和（按患者实例数为权重）选取验证集患者，使验证集实例数**最接近目标**；患者按原 ID 排序，并列按字典序消解，**同样输入结果完全一致** |
+| 仅已发布批次 | 只允许选择 `ready` 批次；原 PatientID 缺失或对象文件缺失即拒绝 |
+| 事务原子性 | 整版在单个 IMMEDIATE 事务内写入，任何校验失败全部回滚，**不留半份版本** |
+
+### 增补（沿用原患者分组）
+
+在任一版本详情页勾选新增批次并生成新版本（`parent_id` 指向上一版）：
+
+- **旧患者的新实例自动随原组**，只对新患者做子集划分；
+- 父版本用过的批次必须继续勾选、父版本患者不得缺失，否则拒绝；
+- 每个版本保留**自己的匿名患者号**（按全量原 PatientID 排序后顺序编号 `ANON-0001…`）
+  与**自己的新 SOP UID 清单**（按 `split_id` 加盐确定性派生，结构 `<前缀>.1.<31 位>`，
+  与批次匿名化的 `.0.` 段区分）；
+- 版本快照不可变：**后续上传不会修改任何旧版本**的清单，只允许追加新版本。
+
+版本详情页可下载 CSV 清单（`group, anon_patient_id, original_patient_id,
+original_sop_uid, new_sop_uid`）。
+
 ## 目录结构
 
 ```
 app/
   config.py        环境变量配置（数据目录、UID 前缀、上传大小、SQLite 超时）
   db.py            SQLite 连接、WAL、建表、中断恢复
-  identifiers.py   确定性 UID / PatientID 派生
+  identifiers.py   确定性 UID / PatientID / 划分版本 SOP UID 派生
   dicom_proc.py    DICOM 校验、标识收集、映射、匿名化重标识、对象落盘
   services.py      批次编排、zip 原子打包、CSV 清单、状态机
+  splits.py        训练/验证划分：完整性校验、子集选择、增补、版本快照
   web.py           Flask 路由与应用工厂
   wsgi.py          gunicorn 入口
-  templates/       上传页、批次详情页
+  templates/       上传页、批次详情页、划分页、划分详情页
 samples/
   generate_samples.py  合成样例生成器（含跨文件引用）
   data/                生成的 4 个样例 DICOM
-tests/             pytest 测试（含多进程并发与中断恢复）
+tests/             pytest 测试（含多进程并发、中断恢复、划分与增补）
 Dockerfile
 docker-compose.yml
 ```
@@ -111,6 +142,10 @@ DICOM_DATA_DIR=./data python -m flask --app app.wsgi:app run --debug
 | POST | `/upload` | multipart 多文件上传并同步处理，重定向到批次详情 |
 | GET | `/batches/<id>` | 批次状态、错误信息、文件清单 |
 | GET | `/batches/<id>/download` | 下载整批 zip（仅 `ready` 可用，否则 409） |
+| GET | `/splits` | 划分页：已发布批次选择、目标实例数表单、版本列表 |
+| POST | `/splits` | 创建划分版本（`batch_ids`、`target_instances`，可选 `parent_id` 增补） |
+| GET | `/splits/<id>` | 划分版本详情：患者分组、匿名号、新 SOP 清单、增补表单 |
+| GET | `/splits/<id>/manifest` | 下载该版本划分清单 CSV |
 | GET | `/healthz` | 健康检查 |
 
 下载的 zip 内含处理后的 DICOM（以新 SOP UID 命名）与 `manifest.csv`，

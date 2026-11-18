@@ -56,8 +56,55 @@ CREATE TABLE IF NOT EXISTS batch_files (
     PRIMARY KEY (batch_id, sop_uid)
 );
 
+-- 训练/验证划分版本。整版数据在单个 IMMEDIATE 事务内写入，失败即回滚，
+-- 不存在半份版本；写入后只追加新版本、绝不修改旧版本。
+CREATE TABLE IF NOT EXISTS split_versions (
+    id                    TEXT PRIMARY KEY,
+    parent_id             TEXT REFERENCES split_versions(id),  -- NULL 表示首版
+    target_instances      INTEGER NOT NULL,                   -- 本次请求的验证集目标实例数
+    patient_count         INTEGER NOT NULL,
+    instance_count        INTEGER NOT NULL,
+    train_patient_count   INTEGER NOT NULL,
+    val_patient_count     INTEGER NOT NULL,
+    train_instance_count  INTEGER NOT NULL,
+    val_instance_count    INTEGER NOT NULL,
+    created_at            TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 每个划分版本实际使用了哪些（必为 ready 的）批次
+CREATE TABLE IF NOT EXISTS split_batches (
+    split_id   TEXT NOT NULL REFERENCES split_versions(id),
+    batch_id   TEXT NOT NULL REFERENCES batches(id),
+    PRIMARY KEY (split_id, batch_id)
+);
+
+-- 每版独立的匿名患者号与分组（旧患者新实例随原组，仅新患者参与分组）
+CREATE TABLE IF NOT EXISTS split_patients (
+    split_id              TEXT NOT NULL REFERENCES split_versions(id),
+    original_patient_id   TEXT NOT NULL,
+    anon_patient_id       TEXT NOT NULL,
+    grp                   TEXT NOT NULL CHECK (grp IN ('train','validation')),
+    instance_count        INTEGER NOT NULL,
+    PRIMARY KEY (split_id, original_patient_id),
+    UNIQUE (split_id, anon_patient_id)
+);
+
+-- 每版独立的新 SOP UID 清单（快照拷贝，后续上传不会改动旧版清单）
+CREATE TABLE IF NOT EXISTS split_instances (
+    split_id              TEXT NOT NULL REFERENCES split_versions(id),
+    sop_uid               TEXT NOT NULL,                    -- 原 SOP UID（跨批去重后）
+    new_sop_uid           TEXT NOT NULL,
+    original_patient_id   TEXT NOT NULL,
+    grp                   TEXT NOT NULL CHECK (grp IN ('train','validation')),
+    object_path           TEXT NOT NULL,
+    PRIMARY KEY (split_id, sop_uid),
+    UNIQUE (split_id, new_sop_uid)
+);
+
 CREATE INDEX IF NOT EXISTS idx_batch_files_sop ON batch_files(sop_uid);
 CREATE INDEX IF NOT EXISTS idx_instances_sha  ON instances(sha256);
+CREATE INDEX IF NOT EXISTS idx_split_inst_grp ON split_instances(split_id, grp);
+CREATE INDEX IF NOT EXISTS idx_split_pat_grp  ON split_patients(split_id, grp);
 """
 
 

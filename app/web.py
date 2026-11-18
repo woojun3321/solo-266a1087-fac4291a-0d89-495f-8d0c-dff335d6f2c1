@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from io import BytesIO
 from pathlib import Path
 
 from flask import (
@@ -15,8 +16,9 @@ from flask import (
     url_for,
 )
 
-from . import config, services
+from . import config, services, splits
 from .db import get_db, init_db, recover_interrupted_batches
+from .splits import SplitError
 
 
 def create_app() -> Flask:
@@ -85,6 +87,61 @@ def create_app() -> Flask:
             mimetype="application/zip",
             as_attachment=True,
             download_name=f"batch_{batch_id}.zip",
+        )
+
+    # ------------------------------------------------------------ 训练/验证划分
+    @app.get("/splits")
+    def split_index():
+        return render_template(
+            "splits/index.html",
+            ready_batches=splits.list_ready_batches(),
+            versions=splits.list_splits(),
+        )
+
+    @app.post("/splits")
+    def split_create():
+        form = request.form
+        batch_ids = form.getlist("batch_ids")
+        target_raw = form.get("target_instances", "").strip()
+        parent_id = (form.get("parent_id") or "").strip() or None
+        try:
+            target = int(target_raw)
+        except (TypeError, ValueError):
+            flash("验证集目标实例数必须是正整数", "error")
+            return redirect(url_for("split_index"))
+        try:
+            split_id = splits.create_split(batch_ids, target, parent_id)
+        except SplitError as exc:
+            flash(f"划分被拒绝：{exc}", "error")
+            return redirect(url_for("split_index"))
+        flash(f"划分版本 {split_id} 已保存", "ok")
+        return redirect(url_for("split_detail", split_id=split_id))
+
+    @app.get("/splits/<split_id>")
+    def split_detail(split_id: str):
+        version = splits.get_split(split_id)
+        if version is None:
+            abort(404)
+        return render_template(
+            "splits/detail.html",
+            version=version,
+            patients=splits.get_split_patients(split_id),
+            instances=splits.get_split_instances(split_id),
+            used_batches=splits.get_split_batches(split_id),
+            ready_batches=splits.list_ready_batches(),
+        )
+
+    @app.get("/splits/<split_id>/manifest")
+    def split_manifest(split_id: str):
+        version = splits.get_split(split_id)
+        if version is None:
+            abort(404)
+        data = splits.build_manifest_csv(split_id)
+        return send_file(
+            BytesIO(data),
+            mimetype="text/csv",
+            as_attachment=True,
+            download_name=f"split_{split_id}_manifest.csv",
         )
 
     @app.get("/healthz")

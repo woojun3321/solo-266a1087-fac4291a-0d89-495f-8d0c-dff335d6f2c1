@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}训练 / 验证集划分{% endblock %}
+{% block body %}
+<section class="card">
+  <h2 style="margin-top:0;">新建划分</h2>
+  <p class="muted">
+    仅可选择<b>完整已发布（ready）</b>的批次。系统以原 PatientID 为单位整组划分，
+    训练集与验证集都会包含患者；跨批次重复的同一 SOP 实例只计一次。
+    单次最多处理 <b>30 名患者、200 个不同实例</b>，取验证集实例数最接近目标的划分，
+    相同输入永远得到相同结果。
+  </p>
+  <form method="post" action="{{ url_for('split_create') }}">
+    {% if ready_batches %}
+    <table>
+      <thead><tr>
+        <th>选择</th><th>批次 ID</th><th>患者数</th><th>不同实例数</th>
+        <th>创建时间</th><th>完成时间</th>
+      </tr></thead>
+      <tbody>
+      {% for b in ready_batches %}
+        <tr>
+          <td><input type="checkbox" name="batch_ids" value="{{ b.id }}"></td>
+          <td><a href="{{ url_for('batch_detail', batch_id=b.id) }}"><code>{{ b.id }}</code></a></td>
+          <td>{{ b.patient_count }}</td>
+          <td>{{ b.instance_count }}</td>
+          <td>{{ b.created_at }}</td>
+          <td>{{ b.finished_at or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">暂无已发布批次，请先在<a href="{{ url_for('index') }}">批次列表</a>上传并处理。</p>
+    {% endif %}
+    <p style="margin-top:16px;">
+      <label>验证集目标实例数：
+        <input type="number" name="target_instances" min="1" step="1" required
+               style="width:140px;padding:6px;">
+      </label>
+    </p>
+    <button class="btn" type="submit" {% if not ready_batches %}disabled{% endif %}>
+      生成划分版本
+    </button>
+  </form>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">已保存的划分版本</h2>
+  {% if versions %}
+  <table>
+    <thead><tr>
+      <th>版本 ID</th><th>基于版本</th><th>目标</th>
+      <th>患者(训练/验证)</th><th>实例(训练/验证)</th><th>创建时间</th><th>操作</th>
+    </tr></thead>
+    <tbody>
+    {% for v in versions %}
+      <tr>
+        <td><a href="{{ url_for('split_detail', split_id=v.id) }}"><code>{{ v.id[:12] }}…</code></a></td>
+        <td>{% if v.parent_id %}<code>{{ v.parent_id[:12] }}…</code>{% else %}首版{% endif %}</td>
+        <td>{{ v.target_instances }}</td>
+        <td>{{ v.patient_count }}（{{ v.train_patient_count }} / {{ v.val_patient_count }}）</td>
+        <td>{{ v.instance_count }}（{{ v.train_instance_count }} / {{ v.val_instance_count }}）</td>
+        <td>{{ v.created_at }}</td>
+        <td><a class="btn" href="{{ url_for('split_detail', split_id=v.id) }}">查看 / 增补</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无划分版本。</p>
+  {% endif %}
+</section>
+{% endblock %}

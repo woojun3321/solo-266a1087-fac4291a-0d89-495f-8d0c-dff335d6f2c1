@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}划分版本 {{ version.id }}{% endblock %}
+{% block body %}
+<section class="card">
+  <h2 style="margin-top:0;">划分版本 <code>{{ version.id }}</code></h2>
+  <p>
+    基于版本：
+    {% if version.parent_id %}
+      <a href="{{ url_for('split_detail', split_id=version.parent_id) }}"><code>{{ version.parent_id[:12] }}…</code></a>（增补版）
+    {% else %}
+      首版
+    {% endif %}
+  </p>
+  <p>验证集目标实例数：<b>{{ version.target_instances }}</b></p>
+  <p>
+    患者数：{{ version.patient_count }}
+    （训练 {{ version.train_patient_count }} / 验证 {{ version.val_patient_count }}）<br>
+    不同实例数：{{ version.instance_count }}
+    （训练 {{ version.train_instance_count }} / 验证 {{ version.val_instance_count }}）<br>
+    创建时间：{{ version.created_at }}
+  </p>
+  <a class="btn" href="{{ url_for('split_manifest', split_id=version.id) }}">下载划分清单（CSV）</a>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">本版本使用的批次</h2>
+  <table>
+    <thead><tr><th>批次 ID</th><th>发布状态</th></tr></thead>
+    <tbody>
+    {% for b in used_batches %}
+      <tr>
+        <td><a href="{{ url_for('batch_detail', batch_id=b.batch_id) }}"><code>{{ b.batch_id }}</code></a></td>
+        <td class="status-{{ b.status }}">{{ b.status }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">患者分组（本版独立匿名患者号）</h2>
+  <table>
+    <thead><tr><th>分组</th><th>匿名患者号</th><th>原 PatientID</th><th>实例数</th></tr></thead>
+    <tbody>
+    {% for p in patients %}
+      <tr>
+        <td class="status-{{ 'ready' if p.grp == 'train' else 'processing' }}">{{ p.grp }}</td>
+        <td><code>{{ p.anon_patient_id }}</code></td>
+        <td>{{ p.original_patient_id }}</td>
+        <td>{{ p.instance_count }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">实例与新 SOP UID 清单（本版独立）</h2>
+  {% set anon_map = {} %}
+  {% for p in patients %}{{ anon_map.update({p.original_patient_id: p.anon_patient_id}) }}{% endfor %}
+  <table>
+    <thead><tr><th>分组</th><th>匿名患者号</th><th>原 SOP UID</th><th>新 SOP UID</th></tr></thead>
+    <tbody>
+    {% for i in instances %}
+      <tr>
+        <td>{{ i.grp }}</td>
+        <td><code>{{ anon_map.get(i.original_patient_id, '') }}</code></td>
+        <td><code>{{ i.sop_uid }}</code></td>
+        <td><code>{{ i.new_sop_uid }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">完整清单（含原/新标识对照）请下载上方 CSV。</p>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">增补影像，生成新版本</h2>
+  <p class="muted">
+    旧患者的新实例自动随原组，仅对新患者分组；每个新版本保留独立的匿名患者号与新 SOP UID
+    清单，<b>不会修改本版本</b>。本版本已使用的批次必须保持勾选。
+  </p>
+  <form method="post" action="{{ url_for('split_create') }}">
+    <input type="hidden" name="parent_id" value="{{ version.id }}">
+    {% set used_ids = used_batches | map(attribute='batch_id') | list %}
+    <table>
+      <thead><tr><th>选择</th><th>批次 ID</th><th>患者数</th><th>不同实例数</th></tr></thead>
+      <tbody>
+      {% for b in ready_batches %}
+        <tr>
+          <td>
+            {% if b.id in used_ids %}
+              <input type="checkbox" checked disabled>
+              <input type="checkbox" name="batch_ids" value="{{ b.id }}" checked
+                     style="display:none;">
+            {% else %}
+              <input type="checkbox" name="batch_ids" value="{{ b.id }}">
+            {% endif %}
+          </td>
+          <td><code>{{ b.id }}</code></td>
+          <td>{{ b.patient_count }}</td>
+          <td>{{ b.instance_count }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p style="margin-top:16px;">
+      <label>验证集目标实例数（新版本全量目标）：
+        <input type="number" name="target_instances" min="1" step="1" required
+               value="{{ version.val_instance_count }}" style="width:140px;padding:6px;">
+      </label>
+    </p>
+    <button class="btn" type="submit">基于本版本增补并生成新版本</button>
+  </form>
+</section>
+{% endblock %}

@@ -52,3 +52,25 @@ def derive_patient_id(original_patient_id: str) -> str:
     """确定性派生 12 位数字患者 ID（零填充，定长便于数据湖关联）。"""
     n = _digest("patient", original_patient_id)
     return f"P{n % 10**12:012d}"
+
+
+def derive_split_sop_uid(split_id: str, original_sop_uid: str) -> str:
+    """为某个划分版本派生该版独立的新 SOP UID。
+
+    加盐 split_id，保证每个划分版本保留自己的新 SOP UID 清单、彼此独立；
+    同一 (split_id, 原 SOP UID) 永远得到同一结果（确定性，可复现）。
+    结构：<机构前缀>.1.<31 位十进制>，用 ".1." 段与批次匿名化的 ".0." 区分。
+    """
+    n = hashlib.sha256(
+        f"split-sop\x1f{split_id}\x1f{original_sop_uid}".encode("utf-8")
+    ).digest()
+    value = int.from_bytes(n[:16], "big") % _MOD
+    suffix = str(value)
+    if suffix[0] == "0":
+        suffix = "9" + suffix[1:]
+    new_uid = f"{config.get_uid_prefix()}.1.{suffix}"
+    if len(new_uid) > 64:
+        raise RuntimeError(
+            f"派生划分 UID 超过 64 字符（{len(new_uid)}），请缩短 DICOM_UID_PREFIX"
+        )
+    return new_uid
